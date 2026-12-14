@@ -17,13 +17,14 @@
 package connectors
 
 import domain.sub09.*
+import domain.sub09.SubscriptionResponse.{responseCommonFormat, responseDetailFormat}
 import models.EORI
 import play.api.{Application, Configuration}
 import play.api.test.Helpers.*
-import uk.gov.hmrc.http.HeaderCarrier
+import uk.gov.hmrc.http.{HeaderCarrier, JsValidationException}
 import utils.{SpecBase, WireMockSupportProvider}
 import utils.TestData.COUNTRY_CODE_GB
-import play.api.libs.json.Json
+import play.api.libs.json.{JsObject, Json}
 import com.github.tomakehurst.wiremock.client.WireMock.{equalTo, get, ok, urlPathMatching}
 import com.github.tomakehurst.wiremock.http.RequestMethod.GET
 import com.github.tomakehurst.wiremock.matching.StringValuePattern
@@ -58,6 +59,44 @@ class Sub09ConnectorSpec extends SpecBase with WireMockSupportProvider {
 
       verifyExactlyOneEndPointUrlHit(sub09GetSubscriptionsEndpointUrl, GET)
     }
+
+    "read a business-error response without responseDetail" in new Setup {
+      val businessError = SubscriptionResponse(
+        SubscriptionDisplayResponse(
+          responseCommon.copy(
+            statusText = Some("005 - No form bundle found"),
+            returnParameters = Some(Array(ReturnParameters("POSITION", "FAIL")))
+          ),
+          None
+        )
+      )
+      wireMockServer.stubFor(
+        get(urlPathMatching(sub09GetSubscriptionsEndpointUrl))
+          .willReturn(ok(Json.toJson(businessError).toString))
+      )
+
+      val result = await(connector.getSubscriptions(EORI(EORI_VALUE_1)))
+
+      result.subscriptionDisplayResponse.responseDetail mustBe None
+      result.subscriptionDisplayResponse.responseCommon.statusText mustBe Some("005 - No form bundle found")
+      verifyExactlyOneEndPointUrlHit(sub09GetSubscriptionsEndpointUrl, GET)
+    }
+
+    "raise JsValidationException for invalid responseDetail so the controller can handle it" in new Setup {
+      val invalidResponse = Json.obj(
+        "subscriptionDisplayResponse" -> Json.obj(
+          "responseCommon" -> Json.toJson(responseCommon),
+          "responseDetail" -> (Json.toJson(responseDetail).as[JsObject] - "CDSFullName")
+        )
+      )
+      wireMockServer.stubFor(
+        get(urlPathMatching(sub09GetSubscriptionsEndpointUrl))
+          .willReturn(ok(invalidResponse.toString))
+      )
+
+      await(connector.getSubscriptions(EORI(EORI_VALUE_1)).failed) mustBe a[JsValidationException]
+      verifyExactlyOneEndPointUrlHit(sub09GetSubscriptionsEndpointUrl, GET)
+    }
   }
 
   private def shouldOutputCorrectSubscriptionResponse(
@@ -67,8 +106,8 @@ class Sub09ConnectorSpec extends SpecBase with WireMockSupportProvider {
     actualResponse.subscriptionDisplayResponse.responseCommon mustBe
       expectedResponse.subscriptionDisplayResponse.responseCommon
 
-    val actualResponseDetails: ResponseDetail   = actualResponse.subscriptionDisplayResponse.responseDetail
-    val expectedResponseDetails: ResponseDetail = expectedResponse.subscriptionDisplayResponse.responseDetail
+    val actualResponseDetails: ResponseDetail   = actualResponse.subscriptionDisplayResponse.responseDetail.value
+    val expectedResponseDetails: ResponseDetail = expectedResponse.subscriptionDisplayResponse.responseDetail.value
 
     actualResponseDetails.EORINo mustBe expectedResponseDetails.EORINo
     actualResponseDetails.EORIStartDate mustBe expectedResponseDetails.EORIStartDate
@@ -154,7 +193,7 @@ class Sub09ConnectorSpec extends SpecBase with WireMockSupportProvider {
     )
 
     val response: SubscriptionResponse =
-      SubscriptionResponse(SubscriptionDisplayResponse(responseCommon, responseDetail))
+      SubscriptionResponse(SubscriptionDisplayResponse(responseCommon, Some(responseDetail)))
 
     val app: Application          = application().configure(config).build()
     val connector: Sub09Connector = app.injector.instanceOf[Sub09Connector]
