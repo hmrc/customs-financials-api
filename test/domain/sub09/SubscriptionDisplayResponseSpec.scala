@@ -19,7 +19,7 @@ package domain.sub09
 import models.EmailAddress
 import utils.SpecBase
 import utils.TestData.{COUNTRY_CODE_GB, COUNTRY_NAME, TEST_CITY, TEST_EMAIL, TEST_EORI, TEST_STATUS, XI_EORI_NUMBER}
-import play.api.libs.json.{JsResultException, JsSuccess, Json}
+import play.api.libs.json.{JsNull, JsResultException, JsSuccess, Json}
 
 class SubscriptionDisplayResponseSpec extends SpecBase {
 
@@ -190,6 +190,24 @@ class SubscriptionDisplayResponseSpec extends SpecBase {
       Json.fromJson(Json.parse(subscriptionDisplayResponseObJsString)) mustBe JsSuccess(subscriptionDisplayResponseOb)
     }
 
+    "read a response without responseDetail" in new Setup {
+      val json = Json.obj("responseCommon" -> Json.parse(resCommonJsString))
+
+      json.as[SubscriptionDisplayResponse].responseDetail mustBe None
+    }
+
+    "read a null responseDetail as absent" in new Setup {
+      val json = Json.obj("responseCommon" -> Json.parse(resCommonJsString), "responseDetail" -> JsNull)
+
+      json.as[SubscriptionDisplayResponse].responseDetail mustBe None
+    }
+
+    "reject an invalid responseDetail when it is present" in new Setup {
+      val json = Json.obj("responseCommon" -> Json.parse(resCommonJsString), "responseDetail" -> Json.obj())
+
+      json.validate[SubscriptionDisplayResponse].isError mustBe true
+    }
+
     "Invalid JSON" should {
       "fail" in {
         val invalidJson = "{ \"resCommon\": \"pending\", \"resDetails\": \"test_event\" }"
@@ -301,7 +319,7 @@ class SubscriptionDisplayResponseSpec extends SpecBase {
     )
 
     val subscriptionDisplayResponseOb: SubscriptionDisplayResponse =
-      SubscriptionDisplayResponse(responseCommonOb, responseDetailsOb)
+      SubscriptionDisplayResponse(responseCommonOb, Some(responseDetailsOb))
 
     val subscriptionResponseOb: SubscriptionResponse = SubscriptionResponse(subscriptionDisplayResponseOb)
 

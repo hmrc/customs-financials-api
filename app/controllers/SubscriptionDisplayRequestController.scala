@@ -17,15 +17,17 @@
 package controllers
 
 import connectors.Sub09Connector
+import domain.sub09.SubscriptionResponse
 import models.EORI
 import models.requests.EoriRequest
-import play.api.mvc.{Action, AnyContent, ControllerComponents, Request}
+import play.api.libs.json.Json
+import play.api.mvc.{Action, AnyContent, ControllerComponents, Result}
 import play.api.{Logger, LoggerLike}
-import uk.gov.hmrc.http.UpstreamErrorResponse
+import uk.gov.hmrc.http.{JsValidationException, UpstreamErrorResponse}
 import uk.gov.hmrc.play.bootstrap.backend.controller.BackendController
 
 import javax.inject.Inject
-import scala.concurrent.ExecutionContext
+import scala.concurrent.{ExecutionContext, Future}
 
 class SubscriptionDisplayRequestController @Inject() (connector: Sub09Connector, cc: ControllerComponents)(implicit
   ec: ExecutionContext
@@ -34,35 +36,42 @@ class SubscriptionDisplayRequestController @Inject() (connector: Sub09Connector,
   val log: LoggerLike = Logger(this.getClass)
 
   def validateEORI(eori: EORI): Action[AnyContent] = Action.async {
-
-    connector
-      .getSubscriptions(eori)
-      .map { subscriptionDisplay =>
-        if (subscriptionDisplay.subscriptionDisplayResponse.responseCommon.statusText.isDefined) {
-          Ok
-        } else {
-          NotFound
-        }
-      }
-      .recover { case UpstreamErrorResponse(_, NOT_FOUND, _, _) =>
-        NotFound
-      }
+    validateSubscription(eori)
   }
 
   def validateEORIV2: Action[EoriRequest] = Action.async(parse.json[EoriRequest]) { implicit request =>
-    val eori = EORI(request.body.eori)
+    validateSubscription(EORI(request.body.eori))
+  }
 
+  private def validateSubscription(eori: EORI): Future[Result] =
     connector
       .getSubscriptions(eori)
-      .map { subscriptionDisplay =>
-        if (subscriptionDisplay.subscriptionDisplayResponse.responseCommon.statusText.isDefined) {
-          Ok
-        } else {
-          NotFound
-        }
+      .map(subscriptionValidationResult)
+      .recover {
+        case UpstreamErrorResponse(_, NOT_FOUND, _, _) => NotFound
+        case _: JsValidationException                  => invalidSubscriptionResponse
       }
-      .recover { case UpstreamErrorResponse(_, NOT_FOUND, _, _) =>
-        NotFound
-      }
+
+  private def subscriptionValidationResult(response: SubscriptionResponse): Result = {
+    val display         = response.subscriptionDisplayResponse
+    val common          = display.responseCommon
+    val businessFailure = common.returnParameters.exists(
+      _.exists(parameter => parameter.paramName == "POSITION" && parameter.paramValue == "FAIL")
+    )
+
+    if (display.responseDetail.isEmpty && common.statusText.exists(_.startsWith("005 -"))) {
+      NotFound
+    } else if (display.responseDetail.isEmpty || common.status != "OK" || businessFailure) {
+      invalidSubscriptionResponse
+    } else if (common.statusText.isDefined) {
+      Ok
+    } else {
+      NotFound
+    }
+  }
+
+  private def invalidSubscriptionResponse: Result = {
+    log.warn("SUB09 returned an invalid subscription response")
+    BadGateway(Json.obj("message" -> "Unable to validate the subscription"))
   }
 }
