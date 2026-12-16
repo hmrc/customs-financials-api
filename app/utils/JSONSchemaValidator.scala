@@ -16,13 +16,14 @@
 
 package utils
 
-import com.github.fge.jackson.JsonLoader
-import com.github.fge.jsonschema.core.report.ListProcessingReport
-import com.github.fge.jsonschema.main.JsonSchemaFactory
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.networknt.schema.{SchemaRegistry, SpecificationVersion}
 import play.api.libs.json.*
 import uk.gov.hmrc.http.BadRequestException
 import utils.Utils.threeColons
 
+import java.nio.file.Paths
+import scala.jdk.CollectionConverters.*
 import scala.util.{Failure, Success, Try}
 
 case class ErrorReport(instance: String, errors: String) {
@@ -50,23 +51,18 @@ class JSONSchemaValidator {
 
   private def validateJsonPayload(jsonSchemaPath: String, data: JsValue): ValidationReport = {
     val deepValidationCheck = true
-    val factory             = JsonSchemaFactory.byDefault()
-    val schemaPath          = JsonLoader.fromPath(s"$basePath/conf/$jsonSchemaPath")
-    val schema              = factory.getJsonSchema(schemaPath)
-    val jsonDataAsString    = JsonLoader.fromString(data.toString())
-    val doValidation        = schema.validate(jsonDataAsString, deepValidationCheck)
-    val isSuccess           = doValidation.isSuccess
+    val schemaRegistry: SchemaRegistry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_4)
+    val schemaPath          = new ObjectMapper().readTree(Paths.get(s"$basePath/conf/$jsonSchemaPath").toFile)
+    val schema              = schemaRegistry.getSchema(schemaPath)
+    val jsonDataAsString    = new ObjectMapper().readTree(data.toString())
+    val doValidation        = schema.validate(jsonDataAsString)
+    val isSuccess           = doValidation.isEmpty
 
     if (!isSuccess) {
-      val jsArray =
-        Json.parse(doValidation.asInstanceOf[ListProcessingReport].asJson().toString).asInstanceOf[JsArray].value
-
-      val jsArrayErrors = jsArray.map { error =>
-        ((error \ "instance" \ "pointer").asOpt[String], (error \ "message").asOpt[String]) match {
-          case Tuple2(Some(instanceOfError), Some(messageOfError)) => ErrorReport(instanceOfError, messageOfError)
-          case _                                                   => throw new RuntimeException(s"Error: $jsArray")
-        }
+      val jsArrayErrors = doValidation.asScala.map { error =>
+        ErrorReport(error.getInstanceLocation.toString, error.getMessage)
       }
+
       Left(jsArrayErrors.toList)
     } else {
       Right(())
