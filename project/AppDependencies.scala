@@ -10,8 +10,8 @@ object AppDependencies {
     ws,
     "uk.gov.hmrc"                 %% "bootstrap-backend-play-30" % bootstrapVersion,
     "uk.gov.hmrc.mongo"           %% "hmrc-mongo-play-30"        % mongoVersion,
-    ("com.github.java-json-tools" % "json-schema-validator"       % "2.2.14").exclude ("org.mozilla", "rhino"),
-    "org.mozilla"                 % "rhino"                       % "1.9.1"
+    "com.networknt"                % "json-schema-validator"     % "2.0.7" exclude ("com.fasterxml.jackson.core", "jackson-databind"),
+    "org.mozilla"                 % "rhino"                      % "1.9.1"
   )
 
   val test: Seq[ModuleID] = Seq(
