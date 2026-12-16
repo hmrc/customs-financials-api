@@ -50,13 +50,13 @@ class JSONSchemaValidator {
     }
 
   private def validateJsonPayload(jsonSchemaPath: String, data: JsValue): ValidationReport = {
-    val deepValidationCheck = true
+    val deepValidationCheck            = true
     val schemaRegistry: SchemaRegistry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_4)
-    val schemaPath          = new ObjectMapper().readTree(Paths.get(s"$basePath/conf/$jsonSchemaPath").toFile)
-    val schema              = schemaRegistry.getSchema(schemaPath)
-    val jsonDataAsString    = new ObjectMapper().readTree(data.toString())
-    val doValidation        = schema.validate(jsonDataAsString)
-    val isSuccess           = doValidation.isEmpty
+    val schemaPath                     = new ObjectMapper().readTree(Paths.get(s"$basePath/conf/$jsonSchemaPath").toFile)
+    val schema                         = schemaRegistry.getSchema(schemaPath)
+    val jsonDataAsString               = new ObjectMapper().readTree(data.toString())
+    val doValidation                   = schema.validate(jsonDataAsString)
+    val isSuccess                      = doValidation.isEmpty
 
     if (!isSuccess) {
       val jsArrayErrors = doValidation.asScala.map { error =>
