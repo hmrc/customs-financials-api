@@ -21,11 +21,12 @@ import domain.sub09.*
 import models.EORI
 import org.mockito.ArgumentMatchers.any
 import org.mockito.Mockito.when
-import play.api.mvc.{AnyContentAsEmpty, AnyContentAsJson}
+import play.api.libs.json.Json
+import play.api.mvc.{AnyContentAsEmpty, AnyContentAsJson, Result}
 import play.api.test.FakeRequest
 import play.api.test.Helpers.*
 import play.api.{Application, inject}
-import uk.gov.hmrc.http.UpstreamErrorResponse
+import uk.gov.hmrc.http.{JsValidationException, UpstreamErrorResponse}
 import utils.SpecBase
 import utils.TestData.{COUNTRY_CODE_GB, EORI_JSON, EORI_STRING}
 
@@ -87,6 +88,107 @@ class SubscriptionDisplayRequestControllerSpec extends SpecBase {
     }
   }
 
+  Seq(GET, POST).foreach { method =>
+    s"SUB09 validation using $method" should {
+      "return NotFound when SUB09 reports no form bundle without responseDetail" in new Setup {
+        val noFormBundle = SubscriptionResponse(
+          SubscriptionDisplayResponse(
+            responseCommon.copy(
+              statusText = Some("005 - No form bundle found"),
+              returnParameters = Some(Array(ReturnParameters("POSITION", "FAIL")))
+            ),
+            None
+          )
+        )
+        when(mockSub09Connector.getSubscriptions(any)).thenReturn(Future.successful(noFormBundle))
+
+        running(app) {
+          status(validate(method)) mustBe NOT_FOUND
+        }
+      }
+
+      "return BadGateway when responseDetail is missing from an apparent success" in new Setup {
+        val missingDetail = response.copy(
+          subscriptionDisplayResponse = response.subscriptionDisplayResponse.copy(responseDetail = None)
+        )
+        when(mockSub09Connector.getSubscriptions(any)).thenReturn(Future.successful(missingDetail))
+
+        running(app) {
+          val result = validate(method)
+          status(result) mustBe BAD_GATEWAY
+          contentAsJson(result) mustBe invalidResponseError
+        }
+      }
+
+      "return BadGateway for an unrecognised business error without responseDetail" in new Setup {
+        val businessError = SubscriptionResponse(
+          SubscriptionDisplayResponse(
+            responseCommon.copy(
+              statusText = Some("099 - Unexpected business error"),
+              returnParameters = Some(Array(ReturnParameters("POSITION", "FAIL")))
+            ),
+            None
+          )
+        )
+        when(mockSub09Connector.getSubscriptions(any)).thenReturn(Future.successful(businessError))
+
+        running(app) {
+          val result = validate(method)
+          status(result) mustBe BAD_GATEWAY
+          contentAsJson(result) mustBe invalidResponseError
+        }
+      }
+
+      "return BadGateway instead of accepting a business failure with responseDetail" in new Setup {
+        val businessError = response.copy(
+          subscriptionDisplayResponse = response.subscriptionDisplayResponse.copy(
+            responseCommon = responseCommon.copy(
+              returnParameters = Some(Array(ReturnParameters("POSITION", "FAIL")))
+            )
+          )
+        )
+        when(mockSub09Connector.getSubscriptions(any)).thenReturn(Future.successful(businessError))
+
+        running(app) {
+          status(validate(method)) mustBe BAD_GATEWAY
+        }
+      }
+
+      "return BadGateway when SUB09 reports an unsuccessful status" in new Setup {
+        val failedResponse = response.copy(
+          subscriptionDisplayResponse = response.subscriptionDisplayResponse.copy(
+            responseCommon = responseCommon.copy(status = "NOT_OK")
+          )
+        )
+        when(mockSub09Connector.getSubscriptions(any)).thenReturn(Future.successful(failedResponse))
+
+        running(app) {
+          status(validate(method)) mustBe BAD_GATEWAY
+        }
+      }
+
+      "return a safe BadGateway response when JSON validation fails" in new Setup {
+        when(mockSub09Connector.getSubscriptions(any))
+          .thenReturn(Future.failed(mock[JsValidationException]))
+
+        running(app) {
+          val result = validate(method)
+          status(result) mustBe BAD_GATEWAY
+          contentAsJson(result) mustBe invalidResponseError
+        }
+      }
+
+      "preserve NotFound for an upstream 404" in new Setup {
+        when(mockSub09Connector.getSubscriptions(any))
+          .thenReturn(Future.failed(UpstreamErrorResponse("Not Found", NOT_FOUND)))
+
+        running(app) {
+          status(validate(method)) mustBe NOT_FOUND
+        }
+      }
+    }
+  }
+
   trait Setup {
     val getRequest: FakeRequest[AnyContentAsEmpty.type] =
       FakeRequest(GET, "/customs-financials-api/eori/testEORI/validate")
@@ -96,6 +198,11 @@ class SubscriptionDisplayRequestControllerSpec extends SpecBase {
         .withJsonBody(EORI_JSON)
 
     val mockSub09Connector: Sub09Connector = mock[Sub09Connector]
+
+    val invalidResponseError = Json.obj("message" -> "Unable to validate the subscription")
+
+    def validate(method: String): Future[Result] =
+      if (method == GET) route(app, getRequest).value else route(app, postRequest).value
 
     val responseCommon: ResponseCommon =
       ResponseCommon("OK", Some("Processed successfully"), "2020-10-05T09:30:47Z", None)
@@ -143,10 +250,12 @@ class SubscriptionDisplayRequestControllerSpec extends SpecBase {
     )
 
     val response: SubscriptionResponse =
-      SubscriptionResponse(domain.sub09.SubscriptionDisplayResponse(responseCommon, responseDetail))
+      SubscriptionResponse(domain.sub09.SubscriptionDisplayResponse(responseCommon, Some(responseDetail)))
 
     val responseWithNoStatusText: SubscriptionResponse =
-      SubscriptionResponse(domain.sub09.SubscriptionDisplayResponse(responseCommonWithNoStatusText, responseDetail))
+      SubscriptionResponse(
+        domain.sub09.SubscriptionDisplayResponse(responseCommonWithNoStatusText, Some(responseDetail))
+      )
 
     val app: Application = application()
       .overrides(
