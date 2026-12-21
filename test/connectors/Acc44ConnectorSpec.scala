@@ -120,7 +120,7 @@ class Acc44ConnectorSpec extends SpecBase with WireMockSupportProvider {
         val lengthErrorMsg     = "length: 18, maximum allowed: 11"
 
         val expectedErrorMsg: String =
-          s"""($canFieldSchemaPath: string "123456789091234567" is too long ($lengthErrorMsg))""".stripMargin
+          s"""($canFieldSchemaPath: must be at most 11 characters long)""".stripMargin
 
         val sourceFaultDetail: SourceFaultDetail = SourceFaultDetail(Seq(REQUEST_SCHEMA_VALIDATION_ERROR))
 
